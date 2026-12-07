@@ -144,6 +144,12 @@ export default function TranslatorPage() {
             <div className="num">{stats.stale_count}</div>
             <div className="lbl">原文已变待重审</div>
           </div>
+          <div className="stat-card">
+            <div className="num" style={{ color: stats.clarification_blocked ? 'var(--danger)' : undefined }}>
+              {stats.clarification_blocked}
+            </div>
+            <div className="lbl">澄清阻塞中</div>
+          </div>
         </div>
       )}
 
@@ -175,6 +181,8 @@ export default function TranslatorPage() {
               <option value="">全部</option>
               <option value="file">文件页</option>
               <option value="promo">促销页</option>
+              <option value="team">团队成员管理页</option>
+              <option value="org">组织安全中心</option>
             </select>
           </label>
           <button className="btn secondary" onClick={() => runPrefill('cross_context')}>
@@ -240,6 +248,12 @@ export default function TranslatorPage() {
                       <span className="badge stale">原文已变 v{r.current_revision}</span>
                     </>
                   )}
+                  {r.clarification_blocked && (
+                    <>
+                      <br />
+                      <span className="badge fallback">澄清阻塞·先办澄清</span>
+                    </>
+                  )}
                 </td>
                 <td className="mono" style={{ maxWidth: 240 }}>
                   {prettyJson(r.source_template)}
@@ -255,12 +269,17 @@ export default function TranslatorPage() {
                 </td>
                 <td>{statusBadge(r.status)}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>
-                  <button className="btn small secondary" onClick={() => openEditor(r)}>
+                  <button
+                    className="btn small secondary"
+                    onClick={() => openEditor(r)}
+                    disabled={r.clarification_blocked}
+                    title={r.clarification_blocked ? '该键语言被澄清问题阻塞，请先到澄清工作台办理' : ''}
+                  >
                     {r.target_template == null ? '翻译' : '编辑'}
                   </button>{' '}
                   <button
                     className="btn small"
-                    disabled={r.status !== 'draft'}
+                    disabled={r.status !== 'draft' || r.clarification_blocked}
                     onClick={() => doSubmit(r)}
                   >
                     提交审核

@@ -34,6 +34,9 @@ class KeyUpdateIn(BaseModel):
     source_template: Any | None = None
     context_tag: str | None = None
     page_code: str | None = None
+    # 澄清协作：有澄清历史的键改源文时必须声明变化性质；equivalent 须附证明。
+    change_kind: str | None = None  # semantic / equivalent
+    equivalence_proof: str | None = None
 
 
 class KeyOut(BaseModel):
@@ -127,3 +130,49 @@ class EventOut(BaseModel):
     target: str
     detail: str
     created_at: str
+
+
+# ---------- 译者澄清办理 ----------
+
+class QuestionCreateIn(BaseModel):
+    key_id: int
+    languages: list[str]
+    page_action: str
+    doubt: str
+    evidence_text: str = ""
+    page_code: str | None = None
+    need_more_context: bool = False
+    # 同键存在开放问题时，默认多人同问合并；疑点不同可置 true 另立新问。
+    force_new: bool = False
+
+
+class EvidenceIn(BaseModel):
+    text: str
+    ready: bool = False
+
+
+class AnswerIn(BaseModel):
+    content: str
+    # 可选：明确声明答复基于哪个旧版原句（如专家只按旧截图解释旧句）。
+    # 该答复不会解阻当前版本，除非经过同义证明链确认含义连续。
+    basis_revision: int | None = None
+
+
+class TransferIn(BaseModel):
+    new_pm_username: str
+
+
+class AcceptIn(BaseModel):
+    language: str
+
+
+class NoteIn(BaseModel):
+    note: str
+
+
+class ProtocolIn(BaseModel):
+    protocol: str  # lock / parallel
+
+
+class DemoDayIn(BaseModel):
+    day: int

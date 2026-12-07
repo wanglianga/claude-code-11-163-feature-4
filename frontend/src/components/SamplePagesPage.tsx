@@ -6,7 +6,7 @@ import { prettyJson } from './shared'
 export default function SamplePagesPage() {
   const [batches, setBatches] = useState<ReleaseBatch[]>([])
   const [batchId, setBatchId] = useState<number | ''>('')
-  const [pageCode, setPageCode] = useState<'file' | 'promo'>('file')
+  const [pageCode, setPageCode] = useState<'file' | 'promo' | 'team' | 'org'>('file')
   const [name, setName] = useState('Ada')
   const [count, setCount] = useState('3')
   const [amount, setAmount] = useState('¥20')
@@ -87,6 +87,18 @@ export default function SamplePagesPage() {
             >
               促销活动页
             </button>
+            <button
+              className={pageCode === 'team' ? 'active' : ''}
+              onClick={() => setPageCode('team')}
+            >
+              团队成员管理页
+            </button>
+            <button
+              className={pageCode === 'org' ? 'active' : ''}
+              onClick={() => setPageCode('org')}
+            >
+              组织安全中心
+            </button>
           </div>
           <label>
             姓名 name
@@ -116,7 +128,15 @@ export default function SamplePagesPage() {
         {data && batch && (
           <div className={`product-page ${pageCode}`}>
             <div className="product-header">
-              <h3>{pageCode === 'file' ? '📁 文件工作台' : '🎉 限时促销活动页'}</h3>
+              <h3>
+                {pageCode === 'file'
+                  ? '📁 文件工作台'
+                  : pageCode === 'promo'
+                    ? '🎉 限时促销活动页'
+                    : pageCode === 'team'
+                      ? '👥 团队成员管理页'
+                      : '🛡️ 组织安全中心'}
+              </h3>
               <div>
                 批次 {data.batch_no} · 语言 {data.language} · 变量 {prettyJson(variables)}
               </div>

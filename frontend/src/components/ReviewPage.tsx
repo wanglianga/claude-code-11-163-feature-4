@@ -105,6 +105,8 @@ export default function ReviewPage() {
               <option value="">全部</option>
               <option value="file">文件页（file-page）</option>
               <option value="promo">促销页（promo-page）</option>
+              <option value="team">团队成员管理页（team-page）</option>
+              <option value="org">组织安全中心（org-page）</option>
             </select>
           </label>
           <span className="muted">
@@ -137,6 +139,12 @@ export default function ReviewPage() {
                       <span className="badge stale">原文已变，须重审</span>
                     </>
                   )}
+                  {r.clarification_blocked && (
+                    <>
+                      <br />
+                      <span className="badge fallback">澄清未闭环·审核会被阻断</span>
+                    </>
+                  )}
                 </td>
                 <td className="mono">{prettyJson(r.source_template)}</td>
                 <td className="mono">
@@ -153,7 +161,8 @@ export default function ReviewPage() {
                 <td>
                   <button
                     className="btn small"
-                    disabled={r.status !== 'submitted'}
+                    disabled={r.status !== 'submitted' || r.clarification_blocked}
+                    title={r.clarification_blocked ? '澄清问题未闭环，审核会被程序阻断' : ''}
                     onClick={() => openInspect(r)}
                   >
                     页面样例预览

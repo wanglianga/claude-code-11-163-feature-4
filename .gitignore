@@ -99,3 +99,6 @@ temp/
 *recording*.webm
 *recording*.mp4
 *trace*.jsonl
+
+# 项目内 npm 缓存（容器内 ~/.npm 权限受限时使用）
+.npm-cache/

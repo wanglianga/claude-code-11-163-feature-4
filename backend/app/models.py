@@ -71,6 +71,9 @@ class MessageKey(Base):
     translations: Mapped[list["Translation"]] = relationship(
         back_populates="message_key", cascade="all, delete-orphan"
     )
+    clarification_questions: Mapped[list["ClarificationQuestion"]] = relationship(
+        back_populates="message_key"
+    )
 
 
 class KeyRevision(Base):
@@ -203,3 +206,132 @@ class ReleaseItem(Base):
     reviewer: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     batch: Mapped[ReleaseBatch] = relationship(back_populates="items")
+
+
+# ---------- 译者澄清办理 ----------
+
+
+class PlatformSetting(Base):
+    """平台级单值配置：源文编辑协作协议（lock/parallel）、演示日历当前日。"""
+
+    __tablename__ = "platform_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    value: Mapped[str] = mapped_column(Text)
+
+
+class ClarificationQuestion(Base):
+    """译者澄清问题。每个问题指向消息键、所见原文快照、页面动作与具体疑点。
+
+    - 多人就同一键、同一原文版本提问时合并为一个问题，各自保留受影响语言（见 ClarificationLanguage）。
+    - 群聊式答复只落到 ClarificationAnswer 与时间线，绝不自动改变译稿审核状态。
+    - quoted_source 固定提问时所见原句；并行协议下源文继续修改，问题与答复始终保引用原句。
+    """
+
+    __tablename__ = "clarification_questions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key_id: Mapped[int] = mapped_column(ForeignKey("message_keys.id"), index=True)
+    key_name: Mapped[str] = mapped_column(String(128), index=True)
+    # 提问时该键的原文版本与原句快照（规范 JSON）。
+    source_revision: Mapped[int] = mapped_column(Integer)
+    quoted_source: Mapped[str] = mapped_column(Text)
+    # 提问时所见的页面与页面动作（一个键两处页面含义冲突时分别记录）。
+    page_code: Mapped[str] = mapped_column(String(64))
+    page_action: Mapped[str] = mapped_column(Text)
+    doubt: Mapped[str] = mapped_column(Text)
+    # 本地截图说明 / 示意状态（纯文本描述，演示环境不做文件上传）。
+    evidence_text: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(32), default="awaiting_pm", index=True)
+    # 问题发起人（首个提问者）；后续同问译者作为受影响语言的提出人各自留痕。
+    owner_username: Mapped[str] = mapped_column(String(64), index=True)
+    # 当前产品负责人（可交接，换负责人后旧负责人的迟到答复不再有权关闭问题）。
+    pm_owner: Mapped[str] = mapped_column(String(64), index=True)
+    created_day: Mapped[int] = mapped_column(Integer)
+    closed_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    close_note: Mapped[str] = mapped_column(Text, default="")
+    # 关闭后源文再变：问题重新打开（resolved -> awaiting_translator），旧确认按语言失效。
+    reopen_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    message_key: Mapped[MessageKey] = relationship()
+    languages: Mapped[list["ClarificationLanguage"]] = relationship(
+        back_populates="question", cascade="all, delete-orphan"
+    )
+    answers: Mapped[list["ClarificationAnswer"]] = relationship(
+        back_populates="question", cascade="all, delete-orphan"
+    )
+    events: Mapped[list["ClarificationEvent"]] = relationship(
+        back_populates="question", cascade="all, delete-orphan",
+        order_by="ClarificationEvent.id",
+    )
+
+
+class ClarificationLanguage(Base):
+    """问题在每个受影响语言上的独立接纳记录：另一语言可引用同一答复但必须自己确认，不能批量变已审。"""
+
+    __tablename__ = "clarification_languages"
+    __table_args__ = (
+        UniqueConstraint("question_id", "language", name="uq_clarification_question_language"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("clarification_questions.id"), index=True)
+    language: Mapped[str] = mapped_column(String(16), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="blocked")  # blocked / accepted
+    raised_by: Mapped[str] = mapped_column(String(64))
+    # 确认时依据的答复与当时原文版本：稿件必须能解释用的是哪条答复。
+    accepted_answer_id: Mapped[int | None] = mapped_column(
+        ForeignKey("clarification_answers.id"), nullable=True
+    )
+    accepted_source_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    accepted_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    accepted_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # 源文变化导致旧确认失效时的说明（确认后源文再变）。
+    invalidate_note: Mapped[str] = mapped_column(Text, default="")
+
+    question: Mapped[ClarificationQuestion] = relationship(back_populates="languages")
+
+
+class ClarificationAnswer(Base):
+    """产品负责人对问题的正式业务含义答复（讨论区里的群聊答复不自动通过任何语言）。"""
+
+    __tablename__ = "clarification_answers"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("clarification_questions.id"), index=True)
+    seq: Mapped[int] = mapped_column(Integer)
+    pm_username: Mapped[str] = mapped_column(String(64), index=True)
+    content: Mapped[str] = mapped_column(Text)
+    # 答复面对的原句版本与快照；并行协议下源文再改后，旧答复只解释旧句。
+    source_revision: Mapped[int] = mapped_column(Integer)
+    quoted_source: Mapped[str] = mapped_column(Text)
+    answer_day: Mapped[int] = mapped_column(Integer)
+    # 源文动作主体/条件变化后旧答复被标记失效，须补问后取得新答复才能解阻。
+    superseded: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    supersede_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    question: Mapped[ClarificationQuestion] = relationship(back_populates="answers")
+
+
+class ClarificationEvent(Base):
+    """澄清时间线：提问/补证/答复/接纳/撤题/撤销/换负责人/源文变更/解锁等全部留痕。
+
+    这些记录只用于审计与回溯，不用评论数、点赞或收到通知充当问题解决依据。
+    """
+
+    __tablename__ = "clarification_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("clarification_questions.id"), index=True)
+    day: Mapped[int] = mapped_column(Integer)
+    actor: Mapped[str] = mapped_column(String(64), index=True)
+    actor_role: Mapped[str] = mapped_column(String(32))
+    event_type: Mapped[str] = mapped_column(String(48), index=True)
+    detail: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    question: Mapped[ClarificationQuestion] = relationship(back_populates="events")

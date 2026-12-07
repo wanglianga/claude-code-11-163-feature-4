@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import i18n_template as tpl
+from . import clarifications as cl
 from .config import LANGUAGES, ST_APPROVED, ST_DRAFT, ST_EMPTY, ST_SUBMITTED
 from .models import (
     EventLog,
@@ -62,6 +63,7 @@ def _page_by_code(db: Session, page_code: str) -> Page:
 
 def serialize_key(k: MessageKey) -> dict[str, Any]:
     page = k.page
+    open_questions = [q for q in getattr(k, "clarification_questions", []) if q.status in cl.Q_OPEN_STATUSES]
     return {
         "id": k.id,
         "key": k.key,
@@ -73,6 +75,8 @@ def serialize_key(k: MessageKey) -> dict[str, Any]:
         "source_template": _loads(k.revisions[-1].source_template) if k.revisions else None,
         "current_revision": k.current_revision,
         "is_deleted": k.is_deleted,
+        "clarification_open_count": len(open_questions),
+        "clarification_locked": bool(open_questions) and cl.get_protocol(Session.object_session(k)) == cl.PROTO_LOCK,
     }
 
 
@@ -100,6 +104,7 @@ def serialize_translation(db: Session, tr: Translation) -> dict[str, Any]:
         "last_reviewer": tr.last_reviewer,
         "source_template": _loads(rev.source_template) if rev else None,
         "sample_data": json.loads(k.sample_data or "{}"),
+        "clarification_blocked": cl.get_active_block(db, tr.key_id, tr.language) is not None,
     }
 
 
@@ -146,7 +151,11 @@ def create_key(db: Session, actor: str, payload: dict[str, Any]) -> dict[str, An
     return serialize_key(mk)
 
 
-def update_key(db: Session, actor: str, key_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+def update_key(db: Session, actor_name: str, key_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    # 澄清协作专用字段：源文变化性质与同义证明（不参与键字段更新）。
+    change_kind = payload.pop("change_kind", None) or "semantic"
+    equivalence_proof = payload.pop("equivalence_proof", None)
+    actor = db.scalar(select(User).where(User.username == actor_name))
     mk = db.get(MessageKey, key_id)
     if not mk or mk.is_deleted:
         raise ServiceError(404, "消息键不存在或已删除")
@@ -164,11 +173,14 @@ def update_key(db: Session, actor: str, key_id: int, payload: dict[str, Any]) ->
     source_changed = new_source_raw is not None
 
     if not (context_changed or page_changed or source_changed):
-        log_event(db, actor, "key.update_meta", mk.key, "仅描述/示例数据变化，不产生新版本")
+        log_event(db, actor_name, "key.update_meta", mk.key, "仅描述/示例数据变化，不产生新版本")
         db.commit()
         db.refresh(mk)
         return serialize_key(mk)
 
+    # 锁键协议：被未闭环澄清问题锁定的键禁止源文/语境改动（描述、示例数据等元信息不受限）。
+    cl.assert_source_editable(db, mk)
+    old_rev = mk.current_revision
     new_page = _page_by_code(db, new_page_code) if page_changed else mk.page
     if context_changed and not new_context.strip():
         raise ServiceError(422, "语境标签不能为空")
@@ -197,6 +209,8 @@ def update_key(db: Session, actor: str, key_id: int, payload: dict[str, Any]) ->
             ),
         )
     )
+    # 会话关闭了 autoflush：先落库新版本，澄清处理才能按新版本号查到快照。
+    db.flush()
 
     reopened: list[str] = []
     for tr in mk.translations:
@@ -208,11 +222,16 @@ def update_key(db: Session, actor: str, key_id: int, payload: dict[str, Any]) ->
             reopened.append(f"{tr.language}:approved->submitted")
     log_event(
         db,
-        actor,
+        actor_name,
         "key.revision",
         mk.key,
         f"revision={new_rev}; "
         + ("; ".join(reopened) if reopened else "无已审译稿，草稿标记过期"),
+    )
+    # 澄清协作：源文新版本对相关问题的答复/确认产生失效或重开影响（无澄清问题则直接返回）。
+    cl.handle_source_change(
+        db, actor, mk, old_rev, new_rev, change_kind, equivalence_proof,
+        context_changed or page_changed,
     )
     db.commit()
     db.refresh(mk)
@@ -286,6 +305,22 @@ def _get_translation(db: Session, translation_id: int) -> Translation:
     return tr
 
 
+def _assert_clarification_open(db: Session, tr: Translation) -> None:
+    """该键该语言若有未闭环澄清且尚未逐语言确认，保存/提交译稿一律阻断。
+
+    群聊答复、评论数、点赞或通知都不算解决；只有译者对当前原文版本完成确认才放行，
+    放行后审核人仍按主任务独立审查（澄清确认不改变译稿审核状态）。
+    """
+    block = cl.get_active_block(db, tr.key_id, tr.language)
+    if block:
+        raise ServiceError(
+            409,
+            f"译稿被澄清问题 #{block.id} 阻塞（{cl.QUESTION_STATUS_LABELS[block.status]}）："
+            f"键 {block.key_name} / 语言 {tr.language} 尚未取得对当前原文有效的澄清确认。"
+            "请在澄清工作台查看产品答复并逐语言确认；问题撤回或负责人撤销原问后阻塞才解除",
+        )
+
+
 def _current_source_canonical(db: Session, mk: MessageKey) -> str:
     rev = db.scalar(
         select(KeyRevision).where(
@@ -299,6 +334,7 @@ def save_draft(db: Session, actor: User, translation_id: int, target_raw: Any) -
     tr = _get_translation(db, translation_id)
     if not has_role(actor, "translator"):
         raise ServiceError(403, "只有译者账号可以编辑译稿（职责分离）")
+    _assert_clarification_open(db, tr)
     mk = tr.message_key
     source_canonical = _current_source_canonical(db, mk)
     try:
@@ -329,6 +365,8 @@ def submit(db: Session, actor: User, translation_id: int) -> dict[str, Any]:
     tr = _get_translation(db, translation_id)
     if not has_role(actor, "translator"):
         raise ServiceError(403, "只有译者可以提交译稿")
+    # 澄清阻塞优先暴露，避免译者只看到状态错误而不知道稿件被问题挂起。
+    _assert_clarification_open(db, tr)
     if not tr.target_template or tr.status not in (ST_DRAFT,):
         raise ServiceError(409, "只有草稿状态的译稿可以提交")
     mk = tr.message_key
@@ -352,6 +390,8 @@ def review(
     tr = _get_translation(db, translation_id)
     if not has_role(actor, "reviewer"):
         raise ServiceError(403, "只有审核人账号可以审核")
+    # 澄清未闭环时审核人也不能下结论；闭环后审核人仍按主任务独立审查，确认不代替批准。
+    _assert_clarification_open(db, tr)
     if tr.status != ST_SUBMITTED:
         raise ServiceError(409, f"译稿当前状态为 {tr.status}，只有待审译稿可以审核")
     mk = tr.message_key
@@ -611,6 +651,8 @@ def create_release(db: Session, actor: User, language: str) -> dict[str, Any]:
     db.refresh(batch)
     payload = serialize_release(batch)
     payload["missing_keys"] = missing
+    # 澄清阻塞清单：开放问题 × 未确认语言，条目随问题实体存在，删评论/通知无法让其消失。
+    payload["clarification_blocked"] = cl.blocked_publish_list(db, language)
     return payload
 
 
@@ -669,16 +711,20 @@ def stats(db: Session, language: str) -> dict[str, Any]:
     by_status = {ST_EMPTY: 0, ST_DRAFT: 0, ST_SUBMITTED: 0, ST_APPROVED: 0}
     stale_total = 0
     suggested_open = 0
+    clarification_blocked = 0
     for r in rows:
         by_status[r["status"]] = by_status.get(r["status"], 0) + 1
         if r["stale"]:
             stale_total += 1
         if r["suggested"] and r["status"] != ST_APPROVED:
             suggested_open += 1
+        if r["clarification_blocked"]:
+            clarification_blocked += 1
     return {
         "language": language,
         "total": len(rows),
         "by_status": by_status,
         "stale_count": stale_total,
         "open_suggestions": suggested_open,
+        "clarification_blocked": clarification_blocked,
     }

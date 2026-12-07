@@ -10,6 +10,8 @@ const EMPTY_FORM = {
   description: '',
   sample_data: '{}',
   source_template: '"Save"',
+  change_kind: 'semantic',
+  equivalence_proof: '',
 }
 
 export default function KeysPage() {
@@ -48,6 +50,8 @@ export default function KeysPage() {
       description: k.description,
       sample_data: prettyJson(k.sample_data),
       source_template: prettyJson(k.source_template),
+      change_kind: 'semantic',
+      equivalence_proof: '',
     })
     setError('')
     setShowForm(true)
@@ -73,8 +77,10 @@ export default function KeysPage() {
           source_template: sourceParsed.value,
           context_tag: form.context_tag,
           page_code: form.page_code,
+          change_kind: form.change_kind,
+          equivalence_proof: form.change_kind === 'equivalent' ? form.equivalence_proof : undefined,
         })
-        setInfo(`键 ${editing.key} 已生成新版本，受影响的已审译稿将重开审核`)
+        setInfo(`键 ${editing.key} 已生成新版本，受影响的已审译稿将重开审核；相关澄清问题按变化性质处理`)
       } else {
         await api.createKey({
           key: form.key.trim(),
@@ -127,6 +133,8 @@ export default function KeysPage() {
               <option value="">全部</option>
               <option value="file">文件工作台</option>
               <option value="promo">促销活动页</option>
+              <option value="team">团队成员管理页</option>
+              <option value="org">组织安全中心</option>
             </select>
           </label>
           <label>
@@ -165,7 +173,21 @@ export default function KeysPage() {
                   {prettyJson(k.source_template)}
                 </td>
                 <td>v{k.current_revision}</td>
-                <td>{k.is_deleted ? <span className="badge fallback">已删除</span> : <span className="badge approved">在用</span>}</td>
+                <td>
+                  {k.is_deleted ? <span className="badge fallback">已删除</span> : <span className="badge approved">在用</span>}
+                  {k.clarification_locked && (
+                    <>
+                      <br />
+                      <span className="badge stale">澄清锁键·禁改源文</span>
+                    </>
+                  )}
+                  {!k.clarification_locked && k.clarification_open_count > 0 && (
+                    <>
+                      <br />
+                      <span className="badge draft">开放澄清 {k.clarification_open_count}</span>
+                    </>
+                  )}
+                </td>
                 <td style={{ whiteSpace: 'nowrap' }}>
                   <button className="btn small secondary" onClick={() => openEdit(k)} disabled={k.is_deleted}>
                     改原文/语境
@@ -222,6 +244,8 @@ export default function KeysPage() {
                   >
                     <option value="file">文件工作台（file-page）</option>
                     <option value="promo">促销活动页（promo-page）</option>
+                    <option value="team">团队成员管理页（team-page）</option>
+                    <option value="org">组织安全中心（org-page）</option>
                   </select>
                 </div>
                 <div className="form-row">
@@ -260,6 +284,34 @@ export default function KeysPage() {
                     花括号只表示具名占位符，未闭合/非法变量名会被程序拒绝，不支持转义。
                   </div>
                 </div>
+                {editing && (
+                  <div className="form-row">
+                    <label>源文变化性质（影响关联澄清问题的答复有效性）</label>
+                    <select
+                      value={form.change_kind}
+                      onChange={(e) => setForm({ ...form, change_kind: e.target.value })}
+                    >
+                      <option value="semantic">
+                        semantic 语义变化（动作主体/条件/占位符改变，旧答复作废须补问）
+                      </option>
+                      <option value="equivalent">
+                        equivalent 同义/标点改动（须举证含义不变，译者重新接受）
+                      </option>
+                    </select>
+                    {form.change_kind === 'equivalent' && (
+                      <textarea
+                        rows={2}
+                        style={{ marginTop: 8 }}
+                        placeholder="必须填写同义证明：如仅句末补句号，占位符/动作主体/客体/条件全部不变"
+                        value={form.equivalence_proof}
+                        onChange={(e) => setForm({ ...form, equivalence_proof: e.target.value })}
+                      />
+                    )}
+                    <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
+                      锁键协议下，被开放澄清问题锁定的键此处保存会被拒绝；只有元信息（描述/示例数据）可改。
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
             {error && <div className="err-text">{error}</div>}

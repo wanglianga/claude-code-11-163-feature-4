@@ -152,6 +152,20 @@ export default function ReleasePage() {
               </div>
             )}
 
+            {detail.clarification_blocked && detail.clarification_blocked.length > 0 && (
+              <div className="notice err">
+                <b>澄清受阻清单（{detail.clarification_blocked.length} 个键×语言，本批次不得虚报完成）：</b>
+                <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                  {detail.clarification_blocked.map((b) => (
+                    <li key={`${b.question_id}-${b.language}`}>
+                      <span className="mono">{b.key}</span> / {b.language} — 问题 #{b.question_id}
+                      （{b.question_status_label}）：{b.doubt}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             <table>
               <thead>
                 <tr>

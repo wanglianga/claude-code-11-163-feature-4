@@ -1,4 +1,8 @@
 import type {
+  BlockedPublishItem,
+  ClarificationQuestion,
+  ClarificationSettings,
+  DeadlineReport,
   EventRow,
   LoginUser,
   MessageKeyDto,
@@ -157,4 +161,68 @@ export const api = {
     ),
 
   events: (limit = 100) => request<EventRow[]>(`/api/events?limit=${limit}`),
+
+  // ---------- 译者澄清办理 ----------
+  clarificationSettings: () => request<ClarificationSettings>('/api/clarifications/settings'),
+  setProtocol: (protocol: 'lock' | 'parallel') =>
+    request<{ protocol: string }>('/api/clarifications/protocol', {
+      method: 'PUT',
+      body: JSON.stringify({ protocol }),
+    }),
+  setDemoDay: (day: number) =>
+    request<{ demo_day: number }>('/api/clarifications/demo-day', {
+      method: 'PUT',
+      body: JSON.stringify({ day }),
+    }),
+  deadlineReport: () =>
+    request<DeadlineReport>('/api/clarifications/deadline-report'),
+  blockedClarifications: (language?: string) =>
+    request<BlockedPublishItem[]>(
+      `/api/clarifications/blocked${language ? `?language=${language}` : ''}`,
+    ),
+  listClarifications: (params?: { status?: string; key_id?: number; language?: string }) => {
+    const q = new URLSearchParams()
+    if (params?.status) q.set('status', params.status)
+    if (params?.key_id) q.set('key_id', String(params.key_id))
+    if (params?.language) q.set('language', params.language)
+    const qs = q.toString()
+    return request<ClarificationQuestion[]>(`/api/clarifications${qs ? `?${qs}` : ''}`)
+  },
+  getClarification: (id: number) =>
+    request<ClarificationQuestion>(`/api/clarifications/${id}`),
+  createClarification: (payload: unknown) =>
+    request<ClarificationQuestion>('/api/clarifications', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  addEvidence: (id: number, text: string, ready: boolean) =>
+    request<ClarificationQuestion>(`/api/clarifications/${id}/evidence`, {
+      method: 'POST',
+      body: JSON.stringify({ text, ready }),
+    }),
+  answerClarification: (id: number, content: string, basis_revision?: number) =>
+    request<ClarificationQuestion>(`/api/clarifications/${id}/answers`, {
+      method: 'POST',
+      body: JSON.stringify({ content, basis_revision }),
+    }),
+  transferClarification: (id: number, new_pm_username: string) =>
+    request<ClarificationQuestion>(`/api/clarifications/${id}/transfer`, {
+      method: 'POST',
+      body: JSON.stringify({ new_pm_username }),
+    }),
+  acceptClarification: (id: number, language: string) =>
+    request<ClarificationQuestion>(`/api/clarifications/${id}/accept`, {
+      method: 'POST',
+      body: JSON.stringify({ language }),
+    }),
+  withdrawClarification: (id: number, note: string) =>
+    request<ClarificationQuestion>(`/api/clarifications/${id}/withdraw`, {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    }),
+  invalidateClarification: (id: number, note: string) =>
+    request<ClarificationQuestion>(`/api/clarifications/${id}/invalidate`, {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    }),
 }

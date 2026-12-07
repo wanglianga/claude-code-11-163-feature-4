@@ -13,17 +13,26 @@ from sqlalchemy.orm import Session
 
 from . import i18n_template as tpl
 from . import services as svc
+from . import clarifications as cl
 from .config import LANGUAGES, PREFILL_STRATEGIES
 from .database import Base, engine, get_db
 from .models import EventLog, MessageKey, ReleaseBatch, ReleaseItem, User
 from .schemas import (
+    AcceptIn,
+    AnswerIn,
+    DemoDayIn,
+    EvidenceIn,
     KeyCreateIn,
     KeyUpdateIn,
     LoginIn,
+    NoteIn,
     PrefillIn,
+    ProtocolIn,
+    QuestionCreateIn,
     ReleaseCreateIn,
     RenderIn,
     ReviewIn,
+    TransferIn,
     TranslationIn,
 )
 
@@ -48,6 +57,11 @@ def _startup() -> None:
 
 @app.exception_handler(svc.ServiceError)
 def _service_error_handler(_request, exc: svc.ServiceError) -> JSONResponse:
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
+
+
+@app.exception_handler(cl.ClarificationError)
+def _clarification_error_handler(_request, exc: cl.ClarificationError) -> JSONResponse:
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
 
 
@@ -103,6 +117,7 @@ def meta() -> dict[str, Any]:
             "submitted": "待审核",
             "approved": "已批准",
         },
+        "clarification_statuses": cl.QUESTION_STATUS_LABELS,
     }
 
 
@@ -361,6 +376,154 @@ def sample_page(
         "items": rendered,
         "errors": errors,
     }
+
+
+# ---------- 译者澄清办理 ----------
+
+@app.get("/api/clarifications/settings")
+def clarification_settings(
+    db: Session = Depends(get_db), _user: User = Depends(get_current_user)
+) -> dict[str, Any]:
+    return {
+        "protocol": cl.get_protocol(db),
+        "demo_day": cl.get_demo_day(db),
+        "deadline_day": cl.DEMO_DEADLINE_DAY,
+        "status_labels": cl.QUESTION_STATUS_LABELS,
+    }
+
+
+@app.put("/api/clarifications/protocol")
+def set_clarification_protocol(
+    payload: ProtocolIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    if "pm" not in user.role.split(","):
+        raise HTTPException(403, "只有产品负责人可以切换源文编辑协作协议")
+    proto = cl.set_protocol(db, user.username, payload.protocol)
+    return {"protocol": proto}
+
+
+@app.put("/api/clarifications/demo-day")
+def set_clarification_day(
+    payload: DemoDayIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    cl.set_demo_day(db, user.username, payload.day)
+    return {"demo_day": payload.day}
+
+
+@app.get("/api/clarifications/deadline-report")
+def clarification_deadline(
+    db: Session = Depends(get_db), _user: User = Depends(get_current_user)
+) -> dict[str, Any]:
+    return cl.deadline_report(db)
+
+
+@app.get("/api/clarifications/blocked")
+def clarification_blocked(
+    language: str | None = None,
+    db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> list[dict[str, Any]]:
+    return cl.blocked_publish_list(db, language)
+
+
+@app.get("/api/clarifications")
+def list_clarifications(
+    status: str | None = None,
+    key_id: int | None = None,
+    language: str | None = None,
+    db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> list[dict[str, Any]]:
+    return cl.list_questions(db, status, key_id, language)
+
+
+@app.get("/api/clarifications/{question_id}")
+def get_clarification(
+    question_id: int,
+    db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    return cl.get_question(db, question_id)
+
+
+@app.post("/api/clarifications", status_code=201)
+def create_clarification(
+    payload: QuestionCreateIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    q = cl.open_question(db, user, payload.model_dump())
+    return cl.get_question(db, q.id)
+
+
+@app.post("/api/clarifications/{question_id}/evidence")
+def add_clarification_evidence(
+    question_id: int,
+    payload: EvidenceIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    q = cl.add_evidence(db, user, question_id, payload.text, payload.ready)
+    return cl.get_question(db, q.id)
+
+
+@app.post("/api/clarifications/{question_id}/answers", status_code=201)
+def answer_clarification(
+    question_id: int,
+    payload: AnswerIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    cl.answer_question(db, user, question_id, payload.content, payload.basis_revision)
+    return cl.get_question(db, question_id)
+
+
+@app.post("/api/clarifications/{question_id}/transfer")
+def transfer_clarification(
+    question_id: int,
+    payload: TransferIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    cl.transfer_owner(db, user, question_id, payload.new_pm_username)
+    return cl.get_question(db, question_id)
+
+
+@app.post("/api/clarifications/{question_id}/accept")
+def accept_clarification(
+    question_id: int,
+    payload: AcceptIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    cl.accept_language(db, user, question_id, payload.language)
+    return cl.get_question(db, question_id)
+
+
+@app.post("/api/clarifications/{question_id}/withdraw")
+def withdraw_clarification(
+    question_id: int,
+    payload: NoteIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    cl.withdraw_question(db, user, question_id, payload.note)
+    return cl.get_question(db, question_id)
+
+
+@app.post("/api/clarifications/{question_id}/invalidate")
+def invalidate_clarification(
+    question_id: int,
+    payload: NoteIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    cl.invalidate_question(db, user, question_id, payload.note)
+    return cl.get_question(db, question_id)
 
 
 # ---------- 审计日志 ----------

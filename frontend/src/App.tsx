@@ -5,16 +5,18 @@ import Login from './components/Login'
 import KeysPage from './components/KeysPage'
 import TranslatorPage from './components/TranslatorPage'
 import ReviewPage from './components/ReviewPage'
+import ClarificationsPage from './components/ClarificationsPage'
 import ReleasePage from './components/ReleasePage'
 import SamplePagesPage from './components/SamplePagesPage'
 import EventsPage from './components/EventsPage'
 
-type NavKey = 'keys' | 'translator' | 'review' | 'release' | 'sample' | 'events'
+type NavKey = 'keys' | 'translator' | 'review' | 'clarify' | 'release' | 'sample' | 'events'
 
 const NAV: Array<{ key: NavKey; label: string; roles: Role[] }> = [
   { key: 'keys', label: '产品键编辑', roles: ['pm'] },
   { key: 'translator', label: '译者工作区', roles: ['translator'] },
   { key: 'review', label: '审核页面预览', roles: ['reviewer'] },
+  { key: 'clarify', label: '译者澄清工作台', roles: ['pm', 'translator', 'reviewer'] },
   { key: 'release', label: '发布管理', roles: ['pm'] },
   { key: 'sample', label: '虚构产品页面', roles: ['pm', 'translator', 'reviewer'] },
   { key: 'events', label: '操作审计日志', roles: ['pm', 'translator', 'reviewer'] },
@@ -76,6 +78,7 @@ export default function App() {
         {activeNav === 'keys' && <KeysPage />}
         {activeNav === 'translator' && <TranslatorPage />}
         {activeNav === 'review' && <ReviewPage />}
+        {activeNav === 'clarify' && <ClarificationsPage />}
         {activeNav === 'release' && <ReleasePage />}
         {activeNav === 'sample' && <SamplePagesPage />}
         {activeNav === 'events' && <EventsPage />}

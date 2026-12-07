@@ -18,6 +18,7 @@ from .models import (
     KeyRevision,
     MessageKey,
     Page,
+    PlatformSetting,
     ReviewRecord,
     Translation,
     User,
@@ -29,11 +30,16 @@ USERS = [
     ("rev", "小审（审核人）", "rev123", "reviewer"),
     # 同时具备译者与审核人角色，用于验证“审核人与译者同一账号”必须被阻断。
     ("dual", "双职账号（译+审）", "dual123", "translator,reviewer"),
+    # 第二位产品经理：演示澄清问题的产品负责人交接（换负责人后迟到答复无权关题）。
+    ("pm2", "PM 二号（接手负责人）", "pm123", "pm"),
 ]
 
 PAGES = [
     ("file", "文件工作台", "file-page", "文档管理产品里的文件操作页面"),
     ("promo", "促销活动页", "promo-page", "营销促销产品里的折扣活动页面"),
+    # 澄清专题：同一句 Remove access 在两个页面呈现两种动作主体。
+    ("team", "团队成员管理页", "team-page", "团队设置里的成员与权限页面，成员可对自己执行退出"),
+    ("org", "组织安全中心", "org-page", "组织级安全与访问控制页面，管理员移除其他成员的访问权"),
 ]
 
 
@@ -87,7 +93,9 @@ def seed() -> None:
     db = SessionLocal()
     try:
         if db.scalar(select(User).where(User.username == "pm")):
-            print("seed: 已存在数据，跳过")
+            # 旧库：仅幂等补齐澄清专题增量，不重复主种子。
+            ensure_clarification_extras(db)
+            print("seed: 已存在数据，跳过（澄清专题增量已确保）")
             return
 
         for username, display, pwd, role in USERS:
@@ -187,10 +195,69 @@ def seed() -> None:
                 detail="40 个 Save/Reset 核心键 + 4 个模板演示键；2 条 zh-CN 已审，其余为空",
             )
         )
+
+        # 澄清专题：同一句 Remove access 出现在两个页面，动作主体可能是“本人退出”或“管理员移除他人”。
+        for key, page_code, ctx, desc in [
+            ("team.remove_access", "team", "team-page",
+             "团队页成员卡片上的操作：可能是成员本人退出团队（自己移除自己的访问权）"),
+            ("org.remove_access", "org", "org-page",
+             "组织安全中心的管理操作：管理员移除其他成员的访问权（动作主体是管理员）"),
+        ]:
+            add_key(key, page_code, ctx, desc, {}, "Remove access")
+
+        # 平台默认协作协议：并行（产品不被阻塞）；演示日历从第 0 日开始。
+        db.add(PlatformSetting(key="source_protocol", value="parallel"))
+        db.add(PlatformSetting(key="demo_day", value="0"))
+
         db.commit()
-        print("seed: 完成（44 键 / 4 用户 / 2 页面）")
+        print("seed: 完成（46 键 / 5 用户 / 4 页面）")
     finally:
         db.close()
+
+
+def ensure_clarification_extras(db) -> None:
+    """对已初始化的旧库幂等补齐澄清专题：pm2、team/org 页面、两个 Remove access 键与平台设置。"""
+    for username, display, pwd, role in USERS:
+        if not db.scalar(select(User).where(User.username == username)):
+            db.add(User(username=username, display_name=display, password=pwd, role=role))
+    db.flush()
+
+    page_map: dict[str, Page] = {}
+    for code, name, ctx, desc in PAGES:
+        p = db.scalar(select(Page).where(Page.code == code))
+        if not p:
+            p = Page(code=code, name=name, context_tag=ctx, description=desc)
+            db.add(p)
+            db.flush()
+        page_map[code] = p
+
+    def ensure_key(key: str, page_code: str, ctx: str, desc: str, source: str) -> None:
+        mk = db.scalar(select(MessageKey).where(MessageKey.key == key))
+        if mk:
+            return
+        mk = MessageKey(
+            key=key, page_id=page_map[page_code].id, context_tag=ctx,
+            description=desc, sample_data=_j({}), current_revision=1,
+        )
+        db.add(mk)
+        db.flush()
+        db.add(KeyRevision(
+            key_id=mk.id, revision=1, source_template=_j(source),
+            context_tag=ctx, page_id=page_map[page_code].id, change_note="初始录入",
+        ))
+        for lang in ("zh-CN", "fr-FR"):
+            db.add(Translation(key_id=mk.id, language=lang, status="empty", source_revision=1))
+
+    ensure_key("team.remove_access", "team", "team-page",
+               "团队页成员卡片上的操作：可能是成员本人退出团队（自己移除自己的访问权）", "Remove access")
+    ensure_key("org.remove_access", "org", "org-page",
+               "组织安全中心的管理操作：管理员移除其他成员的访问权（动作主体是管理员）", "Remove access")
+
+    defaults = {"source_protocol": "parallel", "demo_day": "0"}
+    for skey, sval in defaults.items():
+        if not db.scalar(select(PlatformSetting).where(PlatformSetting.key == skey)):
+            db.add(PlatformSetting(key=skey, value=sval))
+    db.commit()
 
 
 if __name__ == "__main__":
